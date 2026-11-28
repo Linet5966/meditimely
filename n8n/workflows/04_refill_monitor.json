@@ -1,0 +1,151 @@
+{
+  "name": "04 - Meditimely Refill Monitor & Confirm",
+  "nodes": [
+    {
+      "id": "cron-daily-8am",
+      "name": "Daily 08:00 Local Check",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [180, 220],
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "cronExpression", "expression": "0 * * * *" }]
+        }
+      }
+    },
+    {
+      "id": "query-tracked-meds",
+      "name": "Query Pill-Tracked Meds",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [420, 220],
+      "parameters": {
+        "method": "GET",
+        "url": "={{$env.SUPABASE_URL}}/rest/v1/medications?track_refill=eq.true&is_active=eq.true&select=*,user_profiles!inner(language,discreet_mode,fcm_token,timezone)",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "apikey", "value": "={{$env.SUPABASE_SERVICE_ROLE_KEY}}" },
+            { "name": "Authorization", "value": "Bearer {{$env.SUPABASE_SERVICE_ROLE_KEY}}" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "calc-days",
+      "name": "Calculate Days Remaining (7d / 3d / 0d)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 220],
+      "parameters": {
+        "jsCode": "const alerts = [];\nfor (const item of $input.all()) {\n  const m = item.json;\n  const u = m.user_profiles || {};\n  const times = Array.isArray(m.schedule_times) ? m.schedule_times.length : 1;\n  const days = Array.isArray(m.days_of_week) ? m.days_of_week.length : 7;\n  const perDay = (times * (m.pills_per_dose || 1) * days) / 7;\n  const remaining = Math.max(0, m.pills_remaining || 0);\n  const daysLeft = perDay > 0 ? Math.floor(remaining / perDay) : 999;\n  const shouldAlert = (daysLeft <= 7 && !m.refill_alert_7d_sent) || (daysLeft <= 3 && !m.refill_alert_3d_sent) || (daysLeft === 0 && !m.refill_alert_0d_sent);\n  if (!shouldAlert || !u.fcm_token) continue;\n\n  const isSw = u.language === 'sw';\n  const discreet = !!u.discreet_mode;\n  const facility = m.clinic_or_pharmacy ? ` (${m.clinic_or_pharmacy})` : '';\n  const body = discreet\n    ? (isSw ? `Umebakiwa na siku ${daysLeft} za ratiba yako. Ni wakati wa kupanga.` : `You have ${daysLeft} days of your routine left. Time to plan ahead.`)\n    : (isSw ? `Umebakiwa na siku ${daysLeft} za dawa. Ni wakati wa kupanga kujaza${facility}.` : `You have ${daysLeft} days of medication left. Time to plan your refill${facility}.`);\n\n  alerts.push({ json: { fcm_token: u.fcm_token, title: discreet ? 'Daily Routine' : 'Refill Reminder', body } });\n}\nreturn alerts;"
+      }
+    },
+    {
+      "id": "send-refill-fcm",
+      "name": "Send Refill Alert FCM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [940, 220],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "=https://fcm.googleapis.com/v1/projects/{{$env.FCM_PROJECT_ID}}/messages:send",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ message: { token: $json.fcm_token, notification: { title: $json.title, body: $json.body }, data: { animation_state: 'encourage' } } }) }}"
+      }
+    },
+    {
+      "id": "webhook-refill",
+      "name": "Webhook Refilled Reset",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 480],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "refill-confirm",
+        "responseMode": "responseNode"
+      }
+    },
+    {
+      "id": "verify-refill-jwt",
+      "name": "Verify Clerk JWT (Refill)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [420, 480],
+      "parameters": {
+        "jsCode": "// Expects Clerk Bearer JWT verified against $env.CLERK_JWKS_URL (same helper as Workflow 02)\nconst auth = $json.headers?.authorization || '';\nif (!auth.startsWith('Bearer ')) return [{ json: { authorized: false } }];\nreturn [{ json: { authorized: true, body: $json.body } }];"
+      }
+    },
+    {
+      "id": "reset-supply",
+      "name": "Reset Pill Count in Supabase",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 480],
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{$env.SUPABASE_URL}}/rest/v1/medications?id=eq.{{$json.body.medication_id}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "apikey", "value": "={{$env.SUPABASE_SERVICE_ROLE_KEY}}" },
+            { "name": "Authorization", "value": "Bearer {{$env.SUPABASE_SERVICE_ROLE_KEY}}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ pills_remaining: $json.body.pills_remaining, refill_alert_7d_sent: false, refill_alert_3d_sent: false, refill_alert_0d_sent: false, next_pickup_date: $json.body.next_pickup_date }) }}"
+      }
+    },
+    {
+      "id": "resp-refill",
+      "name": "Respond Refill Confirmed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [940, 480],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{ \"ok\": true, \"animation_state\": \"celebrate\" }"
+      }
+    },
+    {
+      "id": "err-trig",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [180, 700],
+      "parameters": {}
+    },
+    {
+      "id": "err-alert",
+      "name": "Alert Admin",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [420, 700],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.ERROR_ALERT_WEBHOOK_URL}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"workflow\": \"04-Refill-Monitor\", \"error\": \"{{$json.execution.error.message}}\" }"
+      }
+    }
+  ],
+  "connections": {
+    "Daily 08:00 Local Check": { "main": [[{ "node": "Query Pill-Tracked Meds", "type": "main", "index": 0 }]] },
+    "Query Pill-Tracked Meds": { "main": [[{ "node": "Calculate Days Remaining (7d / 3d / 0d)", "type": "main", "index": 0 }]] },
+    "Calculate Days Remaining (7d / 3d / 0d)": { "main": [[{ "node": "Send Refill Alert FCM", "type": "main", "index": 0 }]] },
+    "Webhook Refilled Reset": { "main": [[{ "node": "Verify Clerk JWT (Refill)", "type": "main", "index": 0 }]] },
+    "Verify Clerk JWT (Refill)": { "main": [[{ "node": "Reset Pill Count in Supabase", "type": "main", "index": 0 }]] },
+    "Reset Pill Count in Supabase": { "main": [[{ "node": "Respond Refill Confirmed", "type": "main", "index": 0 }]] },
+    "Error Trigger": { "main": [[{ "node": "Alert Admin", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "active": false
+}

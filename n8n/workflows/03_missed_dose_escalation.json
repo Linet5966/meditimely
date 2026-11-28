@@ -1,0 +1,128 @@
+{
+  "name": "03 - Meditimely Missed Dose Escalation",
+  "nodes": [
+    {
+      "id": "cron-5m",
+      "name": "Every 5 Minutes Cron",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [180, 300],
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "minutes", "minutesInterval": 5 }]
+        }
+      }
+    },
+    {
+      "id": "query-missed",
+      "name": "Query Unlogged Doses (30m & 60m)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [420, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.SUPABASE_URL}}/rest/v1/rpc/get_missed_dose_escalations",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "apikey", "value": "={{$env.SUPABASE_SERVICE_ROLE_KEY}}" },
+            { "name": "Authorization", "value": "Bearer {{$env.SUPABASE_SERVICE_ROLE_KEY}}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{}"
+      }
+    },
+    {
+      "id": "build-escalation",
+      "name": "Prepare Gentle Follow-up or Caregiver Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300],
+      "parameters": {
+        "jsCode": "const out = [];\nfor (const item of $input.all()) {\n  const d = item.json;\n  if (d.has_taken_log) continue;\n  const isSw = d.language === 'sw';\n  if (d.minutes_overdue >= 30 && d.escalation_step === 0) {\n    out.push({\n      json: {\n        target: 'user',\n        fcm_token: d.fcm_token,\n        title: d.discreet_mode ? (isSw ? 'Ratiba ya Kila Siku' : 'Daily Routine') : (isSw ? 'Ukumbusho Mpole' : 'Gentle Check-in'),\n        body: d.discreet_mode\n          ? (isSw ? 'Unapokuwa tayari, kumbuka ratiba yako.' : 'Whenever you are ready, remember your routine.')\n          : (isSw ? `Ni sawa kama ulikuwa na shughuli—chukua ${d.med_name} ukiwa tayari.` : `It’s okay if life got busy—take ${d.med_name} when you are ready.`),\n        animation_state: 'concerned'\n      }\n    });\n  } else if (d.minutes_overdue >= 60 && d.escalation_step === 1 && d.caregiver_sharing_consented && d.caregiver_email) {\n    // Minimal information: never expose diagnosis or medication name to caregiver\n    out.push({\n      json: {\n        target: 'caregiver',\n        caregiver_email: d.caregiver_email,\n        caregiver_name: d.caregiver_name,\n        user_display_name: d.display_name,\n        message: `${d.display_name} may appreciate a kind check-in on their daily wellness routine.`\n      }\n    });\n  }\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "route-target",
+      "name": "Route User vs Caregiver",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [940, 300],
+      "parameters": {
+        "conditions": {
+          "string": [{ "value1": "={{$json.target}}", "value2": "user" }]
+        }
+      }
+    },
+    {
+      "id": "send-user-fcm",
+      "name": "Send Gentle Follow-up FCM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1200, 200],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "=https://fcm.googleapis.com/v1/projects/{{$env.FCM_PROJECT_ID}}/messages:send",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ message: { token: $json.fcm_token, notification: { title: $json.title, body: $json.body }, data: { animation_state: 'concerned' } } }) }}"
+      }
+    },
+    {
+      "id": "notify-caregiver",
+      "name": "Send Minimal Caregiver Alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1200, 420],
+      "parameters": {
+        "fromEmail": "={{$env.SMTP_FROM_EMAIL}}",
+        "toEmail": "={{$json.caregiver_email}}",
+        "subject": "Gentle check-in request from Timely Meditimely",
+        "text": "={{$json.message}}"
+      }
+    },
+    {
+      "id": "err-trig",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [180, 560],
+      "parameters": {}
+    },
+    {
+      "id": "err-alert",
+      "name": "Alert Admin",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [420, 560],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.ERROR_ALERT_WEBHOOK_URL}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"workflow\": \"03-Missed-Dose-Escalation\", \"error\": \"{{$json.execution.error.message}}\" }"
+      }
+    }
+  ],
+  "connections": {
+    "Every 5 Minutes Cron": { "main": [[{ "node": "Query Unlogged Doses (30m & 60m)", "type": "main", "index": 0 }]] },
+    "Query Unlogged Doses (30m & 60m)": { "main": [[{ "node": "Prepare Gentle Follow-up or Caregiver Alert", "type": "main", "index": 0 }]] },
+    "Prepare Gentle Follow-up or Caregiver Alert": { "main": [[{ "node": "Route User vs Caregiver", "type": "main", "index": 0 }]] },
+    "Route User vs Caregiver": {
+      "main": [
+        [{ "node": "Send Gentle Follow-up FCM", "type": "main", "index": 0 }],
+        [{ "node": "Send Minimal Caregiver Alert", "type": "main", "index": 0 }]
+      ]
+    },
+    "Error Trigger": { "main": [[{ "node": "Alert Admin", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "active": false
+}

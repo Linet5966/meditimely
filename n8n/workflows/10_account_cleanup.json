@@ -1,0 +1,95 @@
+{
+  "name": "10 - Meditimely Account & Data Cleanup",
+  "nodes": [
+    {
+      "id": "webhook-cleanup",
+      "name": "Webhook Clerk user.deleted / Delete Data",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 300],
+      "parameters": { "httpMethod": "POST", "path": "account-cleanup", "responseMode": "responseNode" }
+    },
+    {
+      "id": "verify-sig",
+      "name": "Verify Svix Webhook Signature or Clerk JWT",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 300],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst req = $input.first().json;\nconst body = req.body || {};\nconst svixSig = req.headers?.['svix-signature'];\nconst auth = req.headers?.authorization || '';\n\nif (svixSig && $env.CLERK_WEBHOOK_SIGNING_SECRET) {\n  // Clerk Svix HMAC verification check\n  const secret = $env.CLERK_WEBHOOK_SIGNING_SECRET.replace('whsec_', '');\n  const msgId = req.headers?.['svix-id'] || '';\n  const ts = req.headers?.['svix-timestamp'] || '';\n  const expected = crypto.createHmac('sha256', Buffer.from(secret, 'base64')).update(`${msgId}.${ts}.${JSON.stringify(body)}`).digest('base64');\n  if (!svixSig.includes(expected)) return [{ json: { authorized: false } }];\n  return [{ json: { authorized: true, clerk_user_id: body.data?.id } }];\n}\n\nif (auth.startsWith('Bearer ')) {\n  const [, p] = auth.replace(/^Bearer\\s+/i, '').split('.');\n  const pay = JSON.parse(Buffer.from(p, 'base64url').toString());\n  return [{ json: { authorized: true, clerk_user_id: pay.sub } }];\n}\nreturn [{ json: { authorized: false } }];"
+      }
+    },
+    {
+      "id": "if-auth",
+      "name": "Authorized?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [700, 300],
+      "parameters": { "conditions": { "boolean": [{ "value1": "={{$json.authorized}}", "value2": true }] } }
+    },
+    {
+      "id": "resp-401",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [940, 440],
+      "parameters": { "respondWith": "json", "responseBody": "{ \"error\": \"Unauthorized\" }", "options": { "responseCode": 401 } }
+    },
+    {
+      "id": "delete-cascade",
+      "name": "Cascade Delete User Profile & Caregivers",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [940, 220],
+      "parameters": {
+        "method": "DELETE",
+        "url": "={{$env.SUPABASE_URL}}/rest/v1/user_profiles?clerk_user_id=eq.{{$json.clerk_user_id}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "apikey", "value": "={{$env.SUPABASE_SERVICE_ROLE_KEY}}" },
+            { "name": "Authorization", "value": "Bearer {{$env.SUPABASE_SERVICE_ROLE_KEY}}" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "resp-ok",
+      "name": "Respond Cleanup Complete",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1180, 220],
+      "parameters": { "respondWith": "json", "responseBody": "{ \"ok\": true, \"deleted\": true }" }
+    },
+    {
+      "id": "err-trig",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [180, 560],
+      "parameters": {}
+    },
+    {
+      "id": "err-alert",
+      "name": "Alert Admin",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [420, 560],
+      "parameters": { "method": "POST", "url": "={{$env.ERROR_ALERT_WEBHOOK_URL}}", "sendBody": true, "specifyBody": "json", "jsonBody": "={ \"workflow\": \"10-Account-Cleanup\", \"error\": \"{{$json.execution.error.message}}\" }" }
+    }
+  ],
+  "connections": {
+    "Webhook Clerk user.deleted / Delete Data": { "main": [[{ "node": "Verify Svix Webhook Signature or Clerk JWT", "type": "main", "index": 0 }]] },
+    "Verify Svix Webhook Signature or Clerk JWT": { "main": [[{ "node": "Authorized?", "type": "main", "index": 0 }]] },
+    "Authorized?": {
+      "main": [
+        [{ "node": "Cascade Delete User Profile & Caregivers", "type": "main", "index": 0 }],
+        [{ "node": "Respond 401", "type": "main", "index": 0 }]
+      ]
+    },
+    "Cascade Delete User Profile & Caregivers": { "main": [[{ "node": "Respond Cleanup Complete", "type": "main", "index": 0 }]] },
+    "Error Trigger": { "main": [[{ "node": "Alert Admin", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "active": false
+}

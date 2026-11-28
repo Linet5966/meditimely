@@ -1,0 +1,100 @@
+{
+  "name": "06 - Meditimely Blood Sugar Reminder & Review",
+  "nodes": [
+    {
+      "id": "webhook-sugar",
+      "name": "Webhook Blood Sugar Review",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 300],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "blood-sugar-review",
+        "responseMode": "responseNode"
+      }
+    },
+    {
+      "id": "fetch-jwks",
+      "name": "Fetch Clerk JWKS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [400, 300],
+      "parameters": { "method": "GET", "url": "={{$env.CLERK_JWKS_URL}}" }
+    },
+    {
+      "id": "verify-jwt",
+      "name": "Verify Clerk JWT",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [620, 300],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst req = $('Webhook Blood Sugar Review').first().json;\nconst token = (req.headers?.authorization || '').replace(/^Bearer\\s+/i, '').trim();\nif (!token) return [{ json: { authorized: false } }];\ntry {\n  const [h, p, s] = token.split('.');\n  const hdr = JSON.parse(Buffer.from(h, 'base64url').toString());\n  const pay = JSON.parse(Buffer.from(p, 'base64url').toString());\n  const jwk = ($input.first().json.keys || []).find(k => k.kid === hdr.kid);\n  if (!jwk || (pay.exp && pay.exp * 1000 < Date.now())) return [{ json: { authorized: false } }];\n  const ok = crypto.verify('RSA-SHA256', Buffer.from(`${h}.${p}`), crypto.createPublicKey({ key: jwk, format: 'jwk' }), Buffer.from(s, 'base64url'));\n  return [{ json: { authorized: ok, clerk_user_id: pay.sub, body: req.body } }];\n} catch { return [{ json: { authorized: false } }]; }"
+      }
+    },
+    {
+      "id": "if-auth",
+      "name": "Authorized?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [840, 300],
+      "parameters": { "conditions": { "boolean": [{ "value1": "={{$json.authorized}}", "value2": true }] } }
+    },
+    {
+      "id": "resp-401",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1080, 440],
+      "parameters": { "respondWith": "json", "responseBody": "{ \"error\": \"Unauthorized\" }", "options": { "responseCode": 401 } }
+    },
+    {
+      "id": "eval-sugar",
+      "name": "Evaluate Thresholds (Non-Diagnostic)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1080, 220],
+      "parameters": {
+        "jsCode": "const { clerk_user_id, body } = $input.first().json;\nconst val = Number(body.value_mmol || 0);\nconst lang = body.language || 'en';\nconst isSw = lang === 'sw';\nlet level = 'in_range';\nlet animation_state = 'celebrate';\nlet guidance = isSw ? 'Kipimo kiko vizuri. Hongera!' : 'Within target range. Great check-in!';\n\nif (val < 3.0) {\n  level = 'severe_low'; animation_state = 'concerned';\n  guidance = isSw ? 'Sukari iko chini sana. Chukua sukari ya haraka na utafute msaada wa dharura mara moja.' : 'Very low reading. Take fast-acting sugar immediately and seek urgent medical help.';\n} else if (val < 3.9) {\n  level = 'low'; animation_state = 'concerned';\n  guidance = isSw ? 'Kipimo kiko chini. Kula chakula kidogo chenye sukari na upime tena baada ya dakika 15.' : 'Reading looks low. Consider a fast-acting snack, recheck in 15 min, and contact your clinic if needed.';\n} else if (val >= 13.9) {\n  level = 'severe_high'; animation_state = 'concerned';\n  guidance = isSw ? 'Sukari iko juu sana. Wasiliana na kliniki au huduma za dharura leo.' : 'Very high reading. Stay hydrated and contact your clinic promptly. Never adjust doses on your own.';\n} else if (val > (body.context === 'fasting' ? 7.0 : 10.0)) {\n  level = 'elevated'; animation_state = 'encourage';\n  guidance = isSw ? 'Kipimo kinaonekana kuwa juu. Fikiria kuwasiliana na kliniki yako.' : 'This looks high. Consider contacting your clinic.';\n}\nreturn [{ json: { clerk_user_id, level, guidance, animation_state } }];"
+      }
+    },
+    {
+      "id": "resp-ok",
+      "name": "Respond Safe Guidance",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1320, 220],
+      "parameters": { "respondWith": "json", "responseBody": "={{ JSON.stringify($json) }}" }
+    },
+    {
+      "id": "err-trig",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [180, 560],
+      "parameters": {}
+    },
+    {
+      "id": "err-alert",
+      "name": "Alert Admin",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [420, 560],
+      "parameters": { "method": "POST", "url": "={{$env.ERROR_ALERT_WEBHOOK_URL}}", "sendBody": true, "specifyBody": "json", "jsonBody": "={ \"workflow\": \"06-Blood-Sugar\", \"error\": \"{{$json.execution.error.message}}\" }" }
+    }
+  ],
+  "connections": {
+    "Webhook Blood Sugar Review": { "main": [[{ "node": "Fetch Clerk JWKS", "type": "main", "index": 0 }]] },
+    "Fetch Clerk JWKS": { "main": [[{ "node": "Verify Clerk JWT", "type": "main", "index": 0 }]] },
+    "Verify Clerk JWT": { "main": [[{ "node": "Authorized?", "type": "main", "index": 0 }]] },
+    "Authorized?": {
+      "main": [
+        [{ "node": "Evaluate Thresholds (Non-Diagnostic)", "type": "main", "index": 0 }],
+        [{ "node": "Respond 401", "type": "main", "index": 0 }]
+      ]
+    },
+    "Evaluate Thresholds (Non-Diagnostic)": { "main": [[{ "node": "Respond Safe Guidance", "type": "main", "index": 0 }]] },
+    "Error Trigger": { "main": [[{ "node": "Alert Admin", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "active": false
+}

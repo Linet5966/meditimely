@@ -1,0 +1,142 @@
+{
+  "name": "02 - Meditimely Dose Action Handler",
+  "nodes": [
+    {
+      "id": "webhook-dose",
+      "name": "Webhook Dose Action",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 300],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "dose-action",
+        "responseMode": "responseNode"
+      }
+    },
+    {
+      "id": "fetch-jwks",
+      "name": "Fetch Clerk JWKS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [400, 300],
+      "parameters": {
+        "method": "GET",
+        "url": "={{$env.CLERK_JWKS_URL}}"
+      }
+    },
+    {
+      "id": "verify-jwt",
+      "name": "Verify Clerk Bearer JWT",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [620, 300],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst req = $('Webhook Dose Action').first().json;\nconst auth = req.headers?.authorization || req.headers?.Authorization || '';\nconst token = auth.replace(/^Bearer\\s+/i, '').trim();\nif (!token) return [{ json: { authorized: false, status: 401 } }];\ntry {\n  const [hB64, pB64, sB64] = token.split('.');\n  const header = JSON.parse(Buffer.from(hB64, 'base64url').toString());\n  const payload = JSON.parse(Buffer.from(pB64, 'base64url').toString());\n  const jwks = $input.first().json.keys || [];\n  const jwk = jwks.find(k => k.kid === header.kid);\n  if (!jwk || (payload.exp && payload.exp * 1000 < Date.now())) {\n    return [{ json: { authorized: false, status: 401 } }];\n  }\n  const pubKey = crypto.createPublicKey({ key: jwk, format: 'jwk' });\n  const ok = crypto.verify('RSA-SHA256', Buffer.from(`${hB64}.${pB64}`), pubKey, Buffer.from(sB64, 'base64url'));\n  if (!ok) return [{ json: { authorized: false, status: 401 } }];\n  return [{ json: { authorized: true, clerk_user_id: payload.sub, body: req.body } }];\n} catch (e) {\n  return [{ json: { authorized: false, status: 401 } }];\n}"
+      }
+    },
+    {
+      "id": "if-auth",
+      "name": "Is Authorized?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [840, 300],
+      "parameters": {
+        "conditions": {
+          "boolean": [{ "value1": "={{$json.authorized}}", "value2": true }]
+        }
+      }
+    },
+    {
+      "id": "resp-401",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1080, 460],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"error\": \"Unauthorized\" }",
+        "options": { "responseCode": 401 }
+      }
+    },
+    {
+      "id": "process-action",
+      "name": "Log Dose & Compute Helper Cue",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1080, 220],
+      "parameters": {
+        "jsCode": "const { clerk_user_id, body } = $input.first().json;\nconst action = body.action || 'taken';\nlet animation_state = 'idle';\nif (action === 'taken') animation_state = 'celebrate';\nelse if (action === 'snoozed' || action === 'skipped') animation_state = 'concerned';\n\nreturn [{\n  json: {\n    clerk_user_id,\n    medication_id: body.medication_id,\n    scheduled_at: body.scheduled_at,\n    acted_at: body.acted_at || new Date().toISOString(),\n    status: action,\n    skip_reason: body.skip_reason || null,\n    snooze_until: action === 'snoozed' ? new Date(Date.now() + 10 * 60000).toISOString() : null,\n    animation_state\n  }\n}];"
+      }
+    },
+    {
+      "id": "upsert-log",
+      "name": "Supabase Insert Dose Log",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1320, 220],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.SUPABASE_URL}}/rest/v1/dose_logs",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "apikey", "value": "={{$env.SUPABASE_SERVICE_ROLE_KEY}}" },
+            { "name": "Authorization", "value": "Bearer {{$env.SUPABASE_SERVICE_ROLE_KEY}}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ clerk_user_id: $json.clerk_user_id, medication_id: $json.medication_id, scheduled_at: $json.scheduled_at, acted_at: $json.acted_at, status: $json.status, skip_reason: $json.skip_reason, snooze_until: $json.snooze_until }) }}"
+      }
+    },
+    {
+      "id": "resp-ok",
+      "name": "Respond New State + Cue",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1540, 220],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, status: $('Log Dose & Compute Helper Cue').first().json.status, animation_state: $('Log Dose & Compute Helper Cue').first().json.animation_state }) }}"
+      }
+    },
+    {
+      "id": "err-trig",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [180, 560],
+      "parameters": {}
+    },
+    {
+      "id": "err-alert",
+      "name": "Alert Admin",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [420, 560],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.ERROR_ALERT_WEBHOOK_URL}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"workflow\": \"02-Dose-Action-Handler\", \"error\": \"{{$json.execution.error.message}}\" }"
+      }
+    }
+  ],
+  "connections": {
+    "Webhook Dose Action": { "main": [[{ "node": "Fetch Clerk JWKS", "type": "main", "index": 0 }]] },
+    "Fetch Clerk JWKS": { "main": [[{ "node": "Verify Clerk Bearer JWT", "type": "main", "index": 0 }]] },
+    "Verify Clerk Bearer JWT": { "main": [[{ "node": "Is Authorized?", "type": "main", "index": 0 }]] },
+    "Is Authorized?": {
+      "main": [
+        [{ "node": "Log Dose & Compute Helper Cue", "type": "main", "index": 0 }],
+        [{ "node": "Respond 401", "type": "main", "index": 0 }]
+      ]
+    },
+    "Log Dose & Compute Helper Cue": { "main": [[{ "node": "Supabase Insert Dose Log", "type": "main", "index": 0 }]] },
+    "Supabase Insert Dose Log": { "main": [[{ "node": "Respond New State + Cue", "type": "main", "index": 0 }]] },
+    "Error Trigger": { "main": [[{ "node": "Alert Admin", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "active": false
+}

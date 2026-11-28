@@ -1,0 +1,94 @@
+{
+  "name": "05 - Meditimely Pregnancy Journey",
+  "nodes": [
+    {
+      "id": "cron-daily-9am",
+      "name": "Daily Pregnancy Journey Cron",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [180, 300],
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "cronExpression", "expression": "0 9 * * *" }]
+        }
+      }
+    },
+    {
+      "id": "fetch-pregnancy-users",
+      "name": "Query Pregnancy Profiles & ANC Visits",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 300],
+      "parameters": {
+        "method": "GET",
+        "url": "={{$env.SUPABASE_URL}}/rest/v1/user_profiles?condition_code=eq.pregnancy&due_date=not.is.null&select=*,appointments(*)",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "apikey", "value": "={{$env.SUPABASE_SERVICE_ROLE_KEY}}" },
+            { "name": "Authorization", "value": "Bearer {{$env.SUPABASE_SERVICE_ROLE_KEY}}" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "compute-gestation",
+      "name": "Compute Gestational Week & ANC Follow-ups",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [700, 300],
+      "parameters": {
+        "jsCode": "const msgs = [];\nconst now = Date.now();\nfor (const item of $input.all()) {\n  const u = item.json;\n  if (!u.fcm_token || !u.due_date) continue;\n  const daysLeft = Math.floor((new Date(u.due_date).getTime() - now) / 86400000);\n  const week = Math.min(42, Math.max(1, Math.floor((280 - daysLeft) / 7) + 1));\n  const isSw = u.language === 'sw';\n\n  // Weekly milestone tip every Monday (day 1)\n  if (new Date().getDay() === 1) {\n    msgs.push({\n      json: {\n        fcm_token: u.fcm_token,\n        title: isSw ? `Wiki ya ${week} ya Ujauzito` : `Pregnancy Week ${week}`,\n        body: isSw\n          ? `Wiki ya ${week}: Endelea na vitamini zako za ujauzito na kunywa maji ya kutosha. Unafanya vizuri sana!`\n          : `Week ${week}: Keep up your prenatal vitamins & iron/folic acid. You are caring beautifully for you and baby!`,\n        animation_state: 'pregnancy'\n      }\n    });\n  }\n\n  // Day-after ANC visit follow-up\n  for (const a of (u.appointments || [])) {\n    if (a.completed) continue;\n    const hrsSince = (now - new Date(a.scheduled_at).getTime()) / 3600000;\n    if (hrsSince >= 20 && hrsSince <= 32 && !a.followup_sent) {\n      msgs.push({\n        json: {\n          fcm_token: u.fcm_token,\n          title: isSw ? 'Ulihudhuria Kliniki?' : 'Did you attend your clinic visit?',\n          body: isSw ? 'Gusa Ndiyo kuthibitisha au Panga Upya ikiwa ulihirisha.' : 'Tap Yes to check in, or Reschedule if plans changed.',\n          animation_state: 'encourage'\n        }\n      });\n    }\n  }\n}\nreturn msgs;"
+      }
+    },
+    {
+      "id": "send-preg-fcm",
+      "name": "Send Pregnancy FCM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [960, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "=https://fcm.googleapis.com/v1/projects/{{$env.FCM_PROJECT_ID}}/messages:send",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ message: { token: $json.fcm_token, notification: { title: $json.title, body: $json.body }, data: { animation_state: $json.animation_state } } }) }}"
+      }
+    },
+    {
+      "id": "err-trig",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [180, 560],
+      "parameters": {}
+    },
+    {
+      "id": "err-alert",
+      "name": "Alert Admin",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 560],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.ERROR_ALERT_WEBHOOK_URL}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"workflow\": \"05-Pregnancy-Journey\", \"error\": \"{{$json.execution.error.message}}\" }"
+      }
+    }
+  ],
+  "connections": {
+    "Daily Pregnancy Journey Cron": { "main": [[{ "node": "Query Pregnancy Profiles & ANC Visits", "type": "main", "index": 0 }]] },
+    "Query Pregnancy Profiles & ANC Visits": { "main": [[{ "node": "Compute Gestational Week & ANC Follow-ups", "type": "main", "index": 0 }]] },
+    "Compute Gestational Week & ANC Follow-ups": { "main": [[{ "node": "Send Pregnancy FCM", "type": "main", "index": 0 }]] },
+    "Error Trigger": { "main": [[{ "node": "Alert Admin", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "active": false
+}

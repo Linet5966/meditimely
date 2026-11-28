@@ -1,0 +1,144 @@
+{
+  "name": "08 - Meditimely Helper Chat Webhook",
+  "nodes": [
+    {
+      "id": "webhook-chat",
+      "name": "Webhook Helper Chat",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 300],
+      "parameters": { "httpMethod": "POST", "path": "helper-chat", "responseMode": "responseNode" }
+    },
+    {
+      "id": "fetch-jwks",
+      "name": "Fetch Clerk JWKS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [400, 300],
+      "parameters": { "method": "GET", "url": "={{$env.CLERK_JWKS_URL}}" }
+    },
+    {
+      "id": "verify-jwt",
+      "name": "Verify Clerk Bearer JWT",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [620, 300],
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst req = $('Webhook Helper Chat').first().json;\nconst token = (req.headers?.authorization || '').replace(/^Bearer\\s+/i, '').trim();\nif (!token) return [{ json: { authorized: false } }];\ntry {\n  const [h, p, s] = token.split('.');\n  const hdr = JSON.parse(Buffer.from(h, 'base64url').toString());\n  const pay = JSON.parse(Buffer.from(p, 'base64url').toString());\n  const jwk = ($input.first().json.keys || []).find(k => k.kid === hdr.kid);\n  if (!jwk || (pay.exp && pay.exp * 1000 < Date.now())) return [{ json: { authorized: false } }];\n  const ok = crypto.verify('RSA-SHA256', Buffer.from(`${h}.${p}`), crypto.createPublicKey({ key: jwk, format: 'jwk' }), Buffer.from(s, 'base64url'));\n  return [{ json: { authorized: ok, clerk_user_id: pay.sub, body: req.body } }];\n} catch { return [{ json: { authorized: false } }]; }"
+      }
+    },
+    {
+      "id": "if-auth",
+      "name": "Authorized?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [840, 300],
+      "parameters": { "conditions": { "boolean": [{ "value1": "={{$json.authorized}}", "value2": true }] } }
+    },
+    {
+      "id": "resp-401",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1080, 460],
+      "parameters": { "respondWith": "json", "responseBody": "{ \"error\": \"Unauthorized\" }", "options": { "responseCode": 401 } }
+    },
+    {
+      "id": "crisis-guard",
+      "name": "Crisis & Safety Pre-Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1080, 220],
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || {};\nconst msg = String(body.message || '').toLowerCase();\nconst lang = body.language || 'en';\nconst crisis = ['suicide', 'kill myself', 'self harm', 'chest pain', \"can't breathe\", 'emergency', 'kujiua'].some(k => msg.includes(k));\nreturn [{ json: { crisis, body, lang } }];"
+      }
+    },
+    {
+      "id": "if-crisis",
+      "name": "Is Emergency?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1300, 220],
+      "parameters": { "conditions": { "boolean": [{ "value1": "={{$json.crisis}}", "value2": true }] } }
+    },
+    {
+      "id": "resp-crisis",
+      "name": "Respond Crisis Guidance",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1540, 120],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ reply: $json.lang === 'sw' ? 'Tafadhali wasiliana na huduma za dharura (999 / 112 au Red Cross 1199) au nenda kliniki mara moja. Huko peke yako.' : 'Please contact local emergency services (999 / 112 or Red Cross 1199) or go to the nearest clinic right away. You are not alone.', animation_state: 'concerned' }) }}"
+      }
+    },
+    {
+      "id": "call-llm",
+      "name": "Call LLM Companion",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1540, 320],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.LLM_API_URL}}",
+        "sendHeaders": true,
+        "headerParameters": { "parameters": [{ "name": "Authorization", "value": "Bearer {{$env.LLM_API_KEY}}" }] },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $env.LLM_MODEL || 'gpt-4o-mini', response_format: { type: 'json_object' }, messages: [{ role: 'system', content: 'You are ' + ($json.body.helper_name || 'Nuru') + ', a warm wellness companion. Safety rules: be warm and brief; NEVER diagnose; NEVER suggest changing or stopping a dose; ALWAYS advise contacting a clinician or clinic for medical concerns; NEVER judge or shame missed doses. Respond strictly in ' + ($json.lang === 'sw' ? 'Swahili' : 'English') + '. Return JSON: {\"reply\":\"...\",\"animation_state\":\"idle|wave|celebrate|concerned|encourage|proud|calm|sleep|talk\"}' }, ...($json.body.history || []), { role: 'user', content: $json.body.message }] }) }}"
+      }
+    },
+    {
+      "id": "resp-llm",
+      "name": "Respond Helper Reply + State",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1780, 320],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.choices?.[0]?.message?.content || '{\"reply\":\"I am here for you. For medical advice, please reach out to your clinic.\",\"animation_state\":\"encourage\"}' }}"
+      }
+    },
+    {
+      "id": "err-trig",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [180, 560],
+      "parameters": {}
+    },
+    {
+      "id": "err-alert",
+      "name": "Alert Admin",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [420, 560],
+      "parameters": { "method": "POST", "url": "={{$env.ERROR_ALERT_WEBHOOK_URL}}", "sendBody": true, "specifyBody": "json", "jsonBody": "={ \"workflow\": \"08-Helper-Chat\", \"error\": \"{{$json.execution.error.message}}\" }" }
+    }
+  ],
+  "connections": {
+    "Webhook Helper Chat": { "main": [[{ "node": "Fetch Clerk JWKS", "type": "main", "index": 0 }]] },
+    "Fetch Clerk JWKS": { "main": [[{ "node": "Verify Clerk JWT", "type": "main", "index": 0 }]] },
+    "Verify Clerk JWT": { "main": [[{ "node": "Authorized?", "type": "main", "index": 0 }]] },
+    "Authorized?": {
+      "main": [
+        [{ "node": "Crisis & Safety Pre-Check", "type": "main", "index": 0 }],
+        [{ "node": "Respond 401", "type": "main", "index": 0 }]
+      ]
+    },
+    "Crisis & Safety Pre-Check": { "main": [[{ "node": "Is Emergency?", "type": "main", "index": 0 }]] },
+    "Is Emergency?": {
+      "main": [
+        [{ "node": "Respond Crisis Guidance", "type": "main", "index": 0 }],
+        [{ "node": "Call LLM Companion", "type": "main", "index": 0 }]
+      ]
+    },
+    "Call LLM Companion": { "main": [[{ "node": "Respond Helper Reply + State", "type": "main", "index": 0 }]] },
+    "Error Trigger": { "main": [[{ "node": "Alert Admin", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "active": false
+}

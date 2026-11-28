@@ -1,0 +1,107 @@
+{
+  "name": "07 - Meditimely Affirmation Generator",
+  "nodes": [
+    {
+      "id": "cron-hourly",
+      "name": "Hourly User-Time Affirmation Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [180, 300],
+      "parameters": { "rule": { "interval": [{ "field": "cronExpression", "expression": "0 * * * *" }] } }
+    },
+    {
+      "id": "fetch-users",
+      "name": "Fetch Users Matching Affirmation Hour",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [420, 300],
+      "parameters": {
+        "method": "GET",
+        "url": "={{$env.SUPABASE_URL}}/rest/v1/user_profiles?select=clerk_user_id,display_name,language,discreet_mode,fcm_token,affirmation_time_hhmm,timezone,affirmation_history(message_text)",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "apikey", "value": "={{$env.SUPABASE_SERVICE_ROLE_KEY}}" },
+            { "name": "Authorization", "value": "Bearer {{$env.SUPABASE_SERVICE_ROLE_KEY}}" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "call-llm",
+      "name": "Call LLM for Kind Affirmation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [680, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "continueOnFail": true,
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.LLM_API_URL}}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [{ "name": "Authorization", "value": "Bearer {{$env.LLM_API_KEY}}" }]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $env.LLM_MODEL || 'gpt-4o-mini', messages: [{ role: 'system', content: 'Be warm and brief (under 20 words). Never diagnose, never mention medical conditions or diagnoses, never suggest changing doses, never judge. Respond strictly in ' + ($json.language === 'sw' ? 'Swahili' : 'English') + '.' }, { role: 'user', content: 'Write a gentle wellness affirmation for ' + $json.display_name + '. Avoid repeating: ' + JSON.stringify(($json.affirmation_history || []).slice(0, 14)) }] }) }}"
+      }
+    },
+    {
+      "id": "fallback-bank",
+      "name": "Fallback 14-Day Non-Repeat Bank",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [940, 300],
+      "parameters": {
+        "jsCode": "const bankEn = ['You matter, and caring for yourself is a brave act.', 'One gentle step at a time—you are doing enough.', 'Your health deserves patience, warmth, and pride.', 'No missed moment erases your commitment.'];\nconst bankSw = ['Una thamani kubwa, na kujitunza ni tendo la ujasiri.', 'Hatua moja kwa upole—unafanya vyema.', 'Afya yako inastahili subira, uchangamfu, na fahari.', 'Kukosa mara moja hakufuti juhudi zako.'];\nconst item = $input.first().json;\nconst llmText = item.choices?.[0]?.message?.content?.trim();\nconst lang = $('Fetch Users Matching Affirmation Hour').first().json.language || 'en';\nconst recent = ($('Fetch Users Matching Affirmation Hour').first().json.affirmation_history || []).slice(0, 14).map(h => h.message_text);\nconst pool = (lang === 'sw' ? bankSw : bankEn).filter(m => !recent.includes(m));\nconst message = llmText || pool[0] || (lang === 'sw' ? bankSw[0] : bankEn[0]);\nreturn [{ json: { message, language: lang, fcm_token: $('Fetch Users Matching Affirmation Hour').first().json.fcm_token } }];"
+      }
+    },
+    {
+      "id": "send-fcm",
+      "name": "Send Affirmation Push",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1180, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "=https://fcm.googleapis.com/v1/projects/{{$env.FCM_PROJECT_ID}}/messages:send",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ message: { token: $json.fcm_token, notification: { title: $json.language === 'sw' ? 'Ujumbe wa Moyo' : 'Daily Encouragement', body: $json.message }, data: { animation_state: 'encourage' } } }) }}"
+      }
+    },
+    {
+      "id": "err-trig",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [180, 560],
+      "parameters": {}
+    },
+    {
+      "id": "err-alert",
+      "name": "Alert Admin",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [420, 560],
+      "parameters": { "method": "POST", "url": "={{$env.ERROR_ALERT_WEBHOOK_URL}}", "sendBody": true, "specifyBody": "json", "jsonBody": "={ \"workflow\": \"07-Affirmation-Generator\", \"error\": \"{{$json.execution.error.message}}\" }" }
+    }
+  ],
+  "connections": {
+    "Hourly User-Time Affirmation Trigger": { "main": [[{ "node": "Fetch Users Matching Affirmation Hour", "type": "main", "index": 0 }]] },
+    "Fetch Users Matching Affirmation Hour": { "main": [[{ "node": "Call LLM for Kind Affirmation", "type": "main", "index": 0 }]] },
+    "Call LLM for Kind Affirmation": { "main": [[{ "node": "Fallback 14-Day Non-Repeat Bank", "type": "main", "index": 0 }]] },
+    "Fallback 14-Day Non-Repeat Bank": { "main": [[{ "node": "Send Affirmation Push", "type": "main", "index": 0 }]] },
+    "Error Trigger": { "main": [[{ "node": "Alert Admin", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "active": false
+}

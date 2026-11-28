@@ -1,0 +1,122 @@
+{
+  "name": "01 - Meditimely Reminder Scheduler",
+  "nodes": [
+    {
+      "id": "cron-1m",
+      "name": "Every Minute Cron",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 300],
+      "parameters": {
+        "rule": {
+          "interval": [{ "field": "minutes", "minutesInterval": 1 }]
+        }
+      }
+    },
+    {
+      "id": "fetch-due",
+      "name": "Supabase Query Due Items",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.SUPABASE_URL}}/rest/v1/rpc/get_due_reminders",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "supabaseApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "apikey", "value": "={{$env.SUPABASE_SERVICE_ROLE_KEY}}" },
+            { "name": "Authorization", "value": "Bearer {{$env.SUPABASE_SERVICE_ROLE_KEY}}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"window_minutes\": 2 }"
+      }
+    },
+    {
+      "id": "build-payload",
+      "name": "Build Discreet-Safe FCM Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300],
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst out = [];\nfor (const item of items) {\n  const d = item.json;\n  if (!d.fcm_token || d.already_sent) continue;\n  // Check quiet hours in user's local HH:mm\n  const localHm = d.user_local_hhmm || '12:00';\n  const qStart = d.quiet_hours_start || '22:00';\n  const qEnd = d.quiet_hours_end || '06:30';\n  const inQuiet = qStart > qEnd ? (localHm >= qStart || localHm < qEnd) : (localHm >= qStart && localHm < qEnd);\n  if (inQuiet) continue;\n\n  const isSw = d.language === 'sw';\n  const title = d.discreet_mode ? (isSw ? 'Ratiba ya Kila Siku' : 'Daily Routine') : (isSw ? 'Kumbusho la Dawa' : 'Medication Reminder');\n  const body = d.discreet_mode\n    ? (isSw ? 'Ni wakati wa ratiba yako.' : 'Time for your routine.')\n    : (isSw ? `Ni wakati wa ${d.med_name} ${d.dosage}${d.with_food ? ' pamoja na chakula' : ''}.` : `Time for your ${d.med_name} ${d.dosage}${d.with_food ? ' with food' : ''}.`);\n\n  out.push({\n    json: {\n      clerk_user_id: d.clerk_user_id,\n      dispatch_key: `med:${d.med_id}:${d.scheduled_slot_iso}`,\n      fcm_payload: {\n        message: {\n          token: d.fcm_token,\n          notification: { title, body },\n          data: {\n            type: 'medication_reminder',\n            medication_id: String(d.med_id),\n            scheduled_at: String(d.scheduled_slot_iso),\n            actions: 'TAKEN,SNOOZE'\n          }\n        }\n      }\n    }\n  });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "send-fcm",
+      "name": "Send FCM Push",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [940, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "=https://fcm.googleapis.com/v1/projects/{{$env.FCM_PROJECT_ID}}/messages:send",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.fcm_payload) }}"
+      }
+    },
+    {
+      "id": "mark-sent",
+      "name": "Record Idempotency Key",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1180, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.SUPABASE_URL}}/rest/v1/notification_dispatch_log",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "apikey", "value": "={{$env.SUPABASE_SERVICE_ROLE_KEY}}" },
+            { "name": "Authorization", "value": "Bearer {{$env.SUPABASE_SERVICE_ROLE_KEY}}" },
+            { "name": "Prefer", "value": "resolution=ignore-duplicates" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"clerk_user_id\": \"{{$json.clerk_user_id}}\", \"dispatch_key\": \"{{$json.dispatch_key}}\", \"channel\": \"fcm\" }"
+      }
+    },
+    {
+      "id": "err-trig",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [200, 560],
+      "parameters": {}
+    },
+    {
+      "id": "err-alert",
+      "name": "Alert Admin on Failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [440, 560],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.ERROR_ALERT_WEBHOOK_URL}}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={ \"workflow\": \"01-Reminder-Scheduler\", \"error\": \"{{$json.execution.error.message}}\" }"
+      }
+    }
+  ],
+  "connections": {
+    "Every Minute Cron": { "main": [[{ "node": "Supabase Query Due Items", "type": "main", "index": 0 }]] },
+    "Supabase Query Due Items": { "main": [[{ "node": "Build Discreet-Safe FCM Payload", "type": "main", "index": 0 }]] },
+    "Build Discreet-Safe FCM Payload": { "main": [[{ "node": "Send FCM Push", "type": "main", "index": 0 }]] },
+    "Send FCM Push": { "main": [[{ "node": "Record Idempotency Key", "type": "main", "index": 0 }]] },
+    "Error Trigger": { "main": [[{ "node": "Alert Admin on Failure", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1" },
+  "active": false
+}
