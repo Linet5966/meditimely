@@ -2,7 +2,6 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:rive/rive.dart' as rive;
 
 import '../../../core/theme/app_theme.dart';
 import '../domain/helper_models.dart';
@@ -41,9 +40,6 @@ class HelperAvatar extends StatefulWidget {
 class _HelperAvatarState extends State<HelperAvatar>
     with SingleTickerProviderStateMixin {
   late final AnimationController _animController;
-  rive.File? _riveFile;
-  rive.RiveWidgetController? _riveController;
-  bool _riveUnavailable = false;
 
   @override
   void initState() {
@@ -54,52 +50,6 @@ class _HelperAvatarState extends State<HelperAvatar>
     );
     if (!widget.reduceMotion) {
       _animController.repeat(reverse: true);
-    }
-    _tryLoadRive();
-  }
-
-  Future<void> _tryLoadRive() async {
-    try {
-      final file = await rive.File.asset(
-        'assets/animations/helper_nuru.riv',
-        riveFactory: rive.Factory.rive,
-      );
-      if (file == null || !mounted) {
-        setState(() => _riveUnavailable = true);
-        return;
-      }
-      final ctrl = rive.RiveWidgetController(
-        file,
-        stateMachineSelector:
-            rive.StateMachineSelector.byName('NuruStateMachine'),
-      );
-      _syncRiveInputs(ctrl);
-      if (mounted) {
-        setState(() {
-          _riveFile = file;
-          _riveController = ctrl;
-        });
-      }
-    } catch (_) {
-      if (mounted) setState(() => _riveUnavailable = true);
-    }
-  }
-
-  void _syncRiveInputs(rive.RiveWidgetController ctrl) {
-    try {
-      final sm = ctrl.stateMachine;
-      // Rive 0.14 StateMachine inputs
-      // ignore: deprecated_member_use
-      final stateInput = sm.number('state');
-      // ignore: deprecated_member_use
-      final talkInput = sm.boolean('isTalking');
-      // ignore: deprecated_member_use
-      final moodInput = sm.number('moodIntensity');
-      if (stateInput != null) stateInput.value = widget.state.riveIndex.toDouble();
-      if (talkInput != null) talkInput.value = widget.isTalking;
-      if (moodInput != null) moodInput.value = widget.moodIntensity.toDouble();
-    } catch (_) {
-      // Fallback painter handles states gracefully
     }
   }
 
@@ -113,16 +63,11 @@ class _HelperAvatarState extends State<HelperAvatar>
         _animController.repeat(reverse: true);
       }
     }
-    if (_riveController != null) {
-      _syncRiveInputs(_riveController!);
-    }
   }
 
   @override
   void dispose() {
     _animController.dispose();
-    _riveController?.dispose();
-    _riveFile?.dispose();
     super.dispose();
   }
 
@@ -132,32 +77,21 @@ class _HelperAvatarState extends State<HelperAvatar>
         MediaQuery.maybeOf(context)?.disableAnimations ?? false;
     final effectiveReduceMotion = widget.reduceMotion || systemReduceMotion;
 
-    Widget avatarBody;
-    if (!effectiveReduceMotion &&
-        !_riveUnavailable &&
-        _riveController != null) {
-      avatarBody = SizedBox(
-        width: widget.size,
-        height: widget.size,
-        child: rive.RiveWidget(controller: _riveController!),
-      );
-    } else {
-      avatarBody = AnimatedBuilder(
-        animation: _animController,
-        builder: (context, _) {
-          final t = effectiveReduceMotion ? 0.5 : _animController.value;
-          return CustomPaint(
-            size: Size(widget.size, widget.size),
-            painter: _NuruVectorPainter(
-              progress: t,
-              state: widget.state,
-              isTalking: widget.isTalking && !effectiveReduceMotion,
-              scheme: Theme.of(context).colorScheme,
-            ),
-          );
-        },
-      );
-    }
+    final avatarBody = AnimatedBuilder(
+      animation: _animController,
+      builder: (context, _) {
+        final t = effectiveReduceMotion ? 0.5 : _animController.value;
+        return CustomPaint(
+          size: Size(widget.size, widget.size),
+          painter: _NuruVectorPainter(
+            progress: t,
+            state: widget.state,
+            isTalking: widget.isTalking && !effectiveReduceMotion,
+            scheme: Theme.of(context).colorScheme,
+          ),
+        );
+      },
+    );
 
     final wrapped = Semantics(
       button: widget.onTap != null,

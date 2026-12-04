@@ -31,7 +31,7 @@ class _HealthLogScreenState extends ConsumerState<HealthLogScreen> {
   void _openScheduleTestDialog() async {
     final profile = ref.read(userProfileProvider).valueOrNull;
     final lang = profile?.language ?? 'en';
-    var selectedContext = SugarContext.fasting;
+    const selectedContext = SugarContext.fasting;
     final picked = await showTimePicker(
       context: context,
       initialTime: const TimeOfDay(hour: 7, minute: 0),

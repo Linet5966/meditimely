@@ -84,7 +84,7 @@ class ClerkSignInScreen extends ConsumerWidget {
                   final userId = clerkUser.id;
                   ref.read(clerkJwtGetterProvider.notifier).state = () async {
                     final token = await authState.sessionToken();
-                    return token?.jwt;
+                    return token.jwt;
                   };
                   await ref
                       .read(authRepositoryProvider)

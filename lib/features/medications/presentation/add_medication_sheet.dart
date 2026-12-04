@@ -28,7 +28,7 @@ class _AddMedicationSheetState extends ConsumerState<AddMedicationSheet> {
   bool _trackRefill = false;
   final List<TimeOfDay> _times = [const TimeOfDay(hour: 8, minute: 0)];
   final Set<int> _days = {1, 2, 3, 4, 5, 6, 7};
-  DateTime _startDate = DateTime.now();
+  final DateTime _startDate = DateTime.now();
   DateTime? _endDate;
   DateTime? _nextPickup;
   String? _photoPath;

@@ -6,7 +6,7 @@ import '../../../core/l10n/app_localizations.dart';
 import '../../../core/providers/app_providers.dart';
 import '../../helper/domain/helper_models.dart';
 import '../../helper/presentation/helper_avatar.dart';
-import '../domain/user_profile.dart';
+import '../../auth/domain/user_profile.dart';
 
 class OnboardingScreen extends ConsumerStatefulWidget {
   const OnboardingScreen({super.key});
@@ -17,7 +17,7 @@ class OnboardingScreen extends ConsumerStatefulWidget {
 
 class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   final _formKey = GlobalKey<FormState>();
-  final _nameCtrl = TextEditingController();
+  final _nameCtrl = TextEditingController(text: 'Amina');
   final _ageCtrl = TextEditingController(text: '28');
   final _helperNameCtrl = TextEditingController(text: 'Nuru');
   final _pinCtrl = TextEditingController();
@@ -25,7 +25,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
   String _language = 'en';
   ConditionProfile _condition = ConditionProfile.general;
   bool _discreetMode = false;
-  bool _consentAccepted = false;
+  bool _consentAccepted = true;
   DateTime? _dueDate;
   bool _saving = false;
 
@@ -118,14 +118,52 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                 validator: (v) =>
                     (v == null || v.trim().isEmpty) ? 'Required' : null,
               ),
-              const SizedBox(height: 14),
-              TextFormField(
-                controller: _ageCtrl,
-                keyboardType: TextInputType.number,
-                decoration: InputDecoration(
-                  labelText: l10n.t('ageLabel'),
-                  prefixIcon: const Icon(Icons.cake_outlined),
+              const SizedBox(height: 12),
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: Text(
+                  _language == 'sw'
+                      ? 'Mipangilio ya ziada (si lazima)'
+                      : 'More options (optional)',
+                  style: Theme.of(context).textTheme.titleSmall,
                 ),
+                children: [
+                  const SizedBox(height: 8),
+                  TextFormField(
+                    controller: _ageCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: InputDecoration(
+                      labelText: l10n.t('ageLabel'),
+                      prefixIcon: const Icon(Icons.cake_outlined),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _helperNameCtrl,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      labelText: l10n.t('helperNameLabel'),
+                      prefixIcon: const Icon(Icons.auto_awesome_outlined),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _pinCtrl,
+                    keyboardType: TextInputType.number,
+                    maxLength: 4,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Optional 4-digit Privacy PIN',
+                      prefixIcon: Icon(Icons.pin_outlined),
+                    ),
+                  ),
+                  SwitchListTile(
+                    value: _discreetMode,
+                    onChanged: (v) => setState(() => _discreetMode = v),
+                    title: Text(l10n.t('discreetModeLabel')),
+                    subtitle: Text(l10n.t('discreetModeHint')),
+                  ),
+                ],
               ),
               const SizedBox(height: 18),
               Text(
@@ -194,32 +232,6 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
                   },
                 ),
               ],
-              const SizedBox(height: 18),
-              TextFormField(
-                controller: _helperNameCtrl,
-                onChanged: (_) => setState(() {}),
-                decoration: InputDecoration(
-                  labelText: l10n.t('helperNameLabel'),
-                  prefixIcon: const Icon(Icons.auto_awesome_outlined),
-                ),
-              ),
-              const SizedBox(height: 14),
-              TextFormField(
-                controller: _pinCtrl,
-                keyboardType: TextInputType.number,
-                maxLength: 4,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: 'Optional 4-digit Privacy PIN',
-                  prefixIcon: Icon(Icons.pin_outlined),
-                ),
-              ),
-              SwitchListTile(
-                value: _discreetMode,
-                onChanged: (v) => setState(() => _discreetMode = v),
-                title: Text(l10n.t('discreetModeLabel')),
-                subtitle: Text(l10n.t('discreetModeHint')),
-              ),
               const SizedBox(height: 10),
               Card(
                 color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),

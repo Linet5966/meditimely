@@ -26,7 +26,7 @@ class _AppointmentsScreenState extends ConsumerState<AppointmentsScreen> {
     final titleCtrl = TextEditingController();
     final facilityCtrl = TextEditingController();
     var category = AppointmentCategory.clinicVisit;
-    var date = _selectedDay;
+    final date = _selectedDay;
     var time = const TimeOfDay(hour: 9, minute: 30);
 
     final created = await showDialog<bool>(

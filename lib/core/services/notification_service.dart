@@ -22,6 +22,9 @@ class NotificationService {
   final FlutterLocalNotificationsPlugin _plugin;
   bool _initialized = false;
 
+  bool get _supportsLocalNotifications =>
+      !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+
   Future<void> initialize({
     void Function(String? payload)? onNotificationTap,
   }) async {
@@ -33,6 +36,11 @@ class NotificationService {
       tz.setLocalLocation(tz.getLocation(tzName));
     } catch (_) {
       tz.setLocalLocation(tz.getLocation('Africa/Nairobi'));
+    }
+
+    if (!_supportsLocalNotifications) {
+      _initialized = true;
+      return;
     }
 
     const androidSettings =
@@ -50,7 +58,7 @@ class NotificationService {
     );
 
     await _plugin.initialize(
-      settings: initSettings,
+      initSettings,
       onDidReceiveNotificationResponse: (response) {
         onNotificationTap?.call(response.payload);
       },
@@ -187,15 +195,19 @@ class NotificationService {
       interruptionLevel: InterruptionLevel.timeSensitive,
     );
 
+    if (!_supportsLocalNotifications) return;
+
     await _plugin.zonedSchedule(
-      id: notificationId,
-      title: copy.title,
-      body: copy.body,
-      scheduledDate: scheduled,
-      notificationDetails: NotificationDetails(
+      notificationId,
+      copy.title,
+      copy.body,
+      scheduled,
+      NotificationDetails(
         android: androidDetails,
         iOS: iosDetails,
       ),
+      uiLocalNotificationDateInterpretation:
+          UILocalNotificationDateInterpretation.absoluteTime,
       androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
       matchDateTimeComponents: DateTimeComponents.time,
       payload: 'dose:$medicationId',
@@ -216,12 +228,14 @@ class NotificationService {
     final target = tz.TZDateTime.from(when, tz.local);
     if (target.isBefore(tz.TZDateTime.now(tz.local))) return;
 
+    if (!_supportsLocalNotifications) return;
+
     await _plugin.zonedSchedule(
-      id: notificationId,
-      title: title,
-      body: body,
-      scheduledDate: target,
-      notificationDetails: NotificationDetails(
+      notificationId,
+      title,
+      body,
+      target,
+      NotificationDetails(
         android: AndroidNotificationDetails(
           channelId,
           channelName,
@@ -236,6 +250,8 @@ class NotificationService {
           presentSound: true,
         ),
       ),
+      uiLocalNotificationDateInterpretation:
+          UILocalNotificationDateInterpretation.absoluteTime,
       androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
       payload: payload,
     );
@@ -250,11 +266,13 @@ class NotificationService {
     bool discreetMode = false,
     String? payload,
   }) async {
+    if (!_supportsLocalNotifications) return;
+
     await _plugin.show(
-      id: id,
-      title: title,
-      body: body,
-      notificationDetails: NotificationDetails(
+      id,
+      title,
+      body,
+      NotificationDetails(
         android: AndroidNotificationDetails(
           channelId,
           channelName,
@@ -274,6 +292,7 @@ class NotificationService {
   }
 
   Future<void> cancelAll() async {
+    if (!_supportsLocalNotifications) return;
     await _plugin.cancelAll();
   }
 

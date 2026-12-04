@@ -50,8 +50,7 @@ void main() {
 
     test('triggers empty alert at 0 pills and never decrements below zero', () {
       expect(
-          choco install dart-sdk
-      RefillCalculator.decrementOnTaken(currentPills: 1, pillsPerDose: 2),
+        RefillCalculator.decrementOnTaken(currentPills: 1, pillsPerDose: 2),
         0,
       );
       final status = RefillCalculator.calculate(

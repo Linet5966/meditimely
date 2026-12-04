@@ -1,0 +1,27 @@
+targets:
+  $default:
+    builders:
+      freezed:
+        generate_for:
+          include:
+            - lib/features/appointments/domain/*.dart
+            - lib/features/auth/domain/*.dart
+            - lib/features/caregivers/domain/*.dart
+            - lib/features/health_log/domain/*.dart
+            - lib/features/helper/domain/*.dart
+            - lib/features/medications/domain/*.dart
+            - lib/features/pregnancy/domain/*.dart
+      json_serializable:
+        generate_for:
+          include:
+            - lib/features/appointments/domain/*.dart
+            - lib/features/auth/domain/*.dart
+            - lib/features/caregivers/domain/*.dart
+            - lib/features/health_log/domain/*.dart
+            - lib/features/helper/domain/*.dart
+            - lib/features/medications/domain/*.dart
+            - lib/features/pregnancy/domain/*.dart
+      drift_dev:
+        generate_for:
+          include:
+            - lib/core/database/*.dart

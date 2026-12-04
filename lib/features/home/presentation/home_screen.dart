@@ -193,7 +193,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                       reduceMotion: reduceMotion,
                                       onFinishedTyping: () => ref
                                           .read(
-                                              helperControllerProvider.notifier)
+                                            helperControllerProvider.notifier,
+                                          )
                                           .finishTalking(),
                                     ),
                                   ],

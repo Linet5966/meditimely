@@ -169,8 +169,10 @@ class _MedicinesScreenState extends ConsumerState<MedicinesScreen> {
                         children: [
                           Row(
                             children: [
-                              Icon(Icons.inventory_2_outlined,
-                                  color: scheme.primary),
+                              Icon(
+                                Icons.inventory_2_outlined,
+                                color: scheme.primary,
+                              ),
                               const SizedBox(width: 8),
                               Text(
                                 '${l10n.t('refillTracker')} • $streak-day streak',

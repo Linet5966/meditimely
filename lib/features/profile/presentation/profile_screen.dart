@@ -29,11 +29,9 @@ class ProfileScreen extends ConsumerWidget {
       'appointments': appts.map((a) => a.toJson()).toList(),
     });
 
-    await SharePlus.instance.share(
-      ShareParams(
-        text: exportJson,
-        subject: 'Timely Meditimely Health Data Export',
-      ),
+    await Share.share(
+      exportJson,
+      subject: 'Timely Meditimely Health Data Export',
     );
   }
 

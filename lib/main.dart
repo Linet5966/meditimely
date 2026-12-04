@@ -1,7 +1,6 @@
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:rive/rive.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app.dart';
@@ -10,11 +9,6 @@ import 'core/providers/app_providers.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
-  // Initialize Rive native runtime (rive ^0.14+)
-  try {
-    await RiveNative.init();
-  } catch (_) {}
 
   // Initialize Firebase Core for FCM (never Firebase Auth — Clerk handles identity)
   try {
@@ -28,7 +22,7 @@ Future<void> main() async {
     try {
       await Supabase.initialize(
         url: AppConfig.supabaseUrl,
-        anonKey: AppConfig.supabaseAnonKey,
+        publishableKey: AppConfig.supabaseAnonKey,
         accessToken: () => container.read(clerkJwtGetterProvider)(),
       );
     } catch (_) {}

@@ -27,7 +27,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         return '/lock';
       }
 
-      if (userId != null && unlocked && isPublic) {
+      if (unlocked && isPublic) {
         return '/home';
       }
       return null;
